@@ -65,6 +65,9 @@ export function buildMap(seed) {
       let name = rng.pick(PLANET_NAMES);
       while (usedNames.has(name)) name = rng.pick(PLANET_NAMES) + '-' + rng.int(2, 9);
       usedNames.add(name);
+      // A look of its own, fixed by its id: ringed, banded, cratered or plain.
+      // Fuel depots are ringed, so they stand out as somewhere worth reaching.
+      const style = isDepot ? 'ring' : ['bands', 'craters', 'plain', 'ring'][planetId % 4];
       planets.push({
         id: planetId,
         name: `${name}-${String.fromCharCode(97 + p)}`,
@@ -72,6 +75,7 @@ export function buildMap(seed) {
         y,
         radius: rng.range(16, 30),
         color,
+        style,
         star: star.name,
         kind,
         value,

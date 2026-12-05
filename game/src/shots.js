@@ -108,24 +108,58 @@ function runFor(state, actions, seconds, opts = {}) {
   return 'time';
 }
 
+/** Fly toward (tx, ty) for up to `seconds`, stopping when within `close` px.
+ * Pure steering, no scans or collects, so the frozen frame shows the ship
+ * mid-thrust beside its target. Returns the distance left. */
+function flyToward(state, tx, ty, seconds, close) {
+  const steps = Math.floor(seconds / DT);
+  for (let i = 0; i < steps; i += 1) {
+    if (isOutOfFuel(state.ship)) break;
+    const dist = distance(state.ship.x, state.ship.y, tx, ty);
+    if (dist < close) break;
+    const thrust = steer(state.ship, tx, ty);
+    stepShip(state.ship, thrust, DT);
+    state.distanceFromHome = distance(state.ship.x, state.ship.y, state.map.home.x, state.map.home.y);
+    state.time += DT;
+  }
+  // Refresh what the frame labels: the planet the ship is now beside.
+  state.nearestUnscanned = nearestUnscanned(state.map.planets, state.ship.x, state.ship.y, SCAN.range);
+  const scannedNear = nearestPlanet(state.map.planets, state.ship.x, state.ship.y, COLLECT.range);
+  state.nearestScanned = scannedNear && scannedNear.scanned ? scannedNear : null;
+  return distance(state.ship.x, state.ship.y, tx, ty);
+}
+
 /**
  * Play one scene and leave `state` frozen on the frame to screenshot.
- * cover: the title screen as-is. play: 34 s of real play. scan: fly far out and
- * scan a rare planet, frozen with the scan ring mid-expansion. end: play until
- * the fuel runs out and the expedition ends.
+ * cover: the title screen as-is. play: 20 s of real play, then an approach
+ * that freezes the ship mid-thrust beside the next planet. scan: fly far out
+ * and scan a rare planet, then close in on it, frozen with the scan ring
+ * mid-expansion and the ship beside it. end: play until the fuel runs out
+ * and the expedition ends.
  */
 export function runShot(state, shot, actions) {
   if (shot === 'cover') return;
   actions.startExpedition();
   if (shot === 'play') {
     runFor(state, actions, PLAY_SECONDS, { far: false });
+    // Close in on the next world so the frame shows the ship thrusting
+    // toward a planet, not drifting in empty space.
+    const next = pickTarget(state);
+    if (next) {
+      flyToward(state, next.x, next.y, 8, 200);
+      if (state.scanRing) state.scanRing.age = 0.3;
+    }
     return;
   }
   if (shot === 'scan') {
-    // Fly to the far side and freeze the moment a rare planet is scanned,
-    // ring half-open so the discovery lands on screen.
+    // Fly to the far side and freeze the moment a rare planet is scanned.
     runFor(state, actions, SCAN_SECONDS, { far: true, stopOnRareScan: true });
-    if (state.scanRing) state.scanRing.age = 0.28;
+    if (state.scanRing) {
+      // Close in on the scanned world, then leave the ring mid-expansion
+      // with the ship beside it, so the discovery lands on screen.
+      flyToward(state, state.scanRing.x, state.scanRing.y, 1.5, 90);
+      state.scanRing.age = 0.3;
+    }
     return;
   }
   if (shot === 'end') {

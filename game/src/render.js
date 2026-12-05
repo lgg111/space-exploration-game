@@ -26,9 +26,37 @@ export function cameraFor(ship) {
   return { x, y };
 }
 
-function drawStarfield(ctx) {
+// Fixed nebula clouds, the same for every seed, drawn behind the starfield so
+// the map reads as a place and not a black void. World-space, so they sit
+// behind the planets wherever the camera goes.
+const NEBULAE = [
+  { x: 500, y: 350, r: 420, color: '123, 92, 255' },
+  { x: 1500, y: 300, r: 380, color: '45, 212, 191' },
+  { x: 2200, y: 900, r: 460, color: '255, 122, 217' },
+  { x: 900, y: 1500, r: 400, color: '74, 125, 255' },
+  { x: 2100, y: 1600, r: 380, color: '255, 180, 84' },
+  { x: 300, y: 1100, r: 340, color: '45, 212, 191' },
+];
+
+function drawNebulae(ctx, cam) {
+  for (const n of NEBULAE) {
+    const x = n.x - cam.x;
+    const y = n.y - cam.y;
+    if (x < -n.r || x > VIEW.width + n.r || y < -n.r || y > VIEW.height + n.r) continue;
+    const glow = ctx.createRadialGradient(x, y, 0, x, y, n.r);
+    glow.addColorStop(0, `rgba(${n.color}, 0.2)`);
+    glow.addColorStop(1, `rgba(${n.color}, 0)`);
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(x, y, n.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawStarfield(ctx, cam = { x: 0, y: 0 }) {
   ctx.fillStyle = COLORS.background;
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+  drawNebulae(ctx, cam);
   for (const s of STARS) {
     ctx.globalAlpha = s.a;
     ctx.fillStyle = COLORS.star;
@@ -71,6 +99,14 @@ function drawPlanet(ctx, planet, cam, highlight) {
     ctx.arc(x, y, planet.radius + 10, 0, Math.PI * 2);
     ctx.stroke();
   }
+  // A ringed world: a tilted ring behind and in front of the disc.
+  if (planet.style === 'ring') {
+    ctx.strokeStyle = planet.collected ? 'rgba(140, 150, 170, 0.5)' : 'rgba(232, 240, 255, 0.65)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.ellipse(x, y, planet.radius * 1.9, planet.radius * 0.55, -0.35, 0, Math.PI * 2);
+    ctx.stroke();
+  }
   const glow = ctx.createRadialGradient(x - planet.radius * 0.3, y - planet.radius * 0.3, 2, x, y, planet.radius * 1.6);
   glow.addColorStop(0, planet.collected ? 'rgba(120, 120, 130, 0.7)' : planet.color);
   glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
@@ -82,13 +118,33 @@ function drawPlanet(ctx, planet, cam, highlight) {
   ctx.beginPath();
   ctx.arc(x, y, planet.radius, 0, Math.PI * 2);
   ctx.fill();
+  // Surface detail, clipped to the disc, so worlds read as places.
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, planet.radius, 0, Math.PI * 2);
+  ctx.clip();
+  if (planet.style === 'bands') {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.fillRect(x - planet.radius, y - planet.radius * 0.45, planet.radius * 2, planet.radius * 0.28);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
+    ctx.fillRect(x - planet.radius, y + planet.radius * 0.1, planet.radius * 2, planet.radius * 0.3);
+  }
+  if (planet.style === 'craters') {
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+    ctx.beginPath();
+    ctx.arc(x - planet.radius * 0.35, y - planet.radius * 0.2, planet.radius * 0.22, 0, Math.PI * 2);
+    ctx.arc(x + planet.radius * 0.3, y + planet.radius * 0.25, planet.radius * 0.16, 0, Math.PI * 2);
+    ctx.arc(x + planet.radius * 0.1, y - planet.radius * 0.45, planet.radius * 0.12, 0, Math.PI * 2);
+    ctx.fill();
+  }
   // A dark crescent so the planet reads as a sphere, not a flat disc.
   ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
   ctx.beginPath();
   ctx.arc(x + planet.radius * 0.25, y + planet.radius * 0.2, planet.radius * 0.85, 0, Math.PI * 2);
   ctx.fill();
+  ctx.restore();
   ctx.fillStyle = COLORS.text;
-  ctx.font = 'bold 13px sans-serif';
+  ctx.font = 'bold 14px sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(planet.name, x, y + planet.radius + 18);
   if (planet.collected) {
@@ -97,7 +153,7 @@ function drawPlanet(ctx, planet, cam, highlight) {
     ctx.fillText('depleted', x, y + planet.radius + 34);
   } else if (planet.scanned) {
     ctx.fillStyle = planet.isDepot ? '#7dff9e' : COLORS.accent;
-    ctx.font = 'bold 12px sans-serif';
+    ctx.font = 'bold 13px sans-serif';
     const label = planet.isDepot ? `FUEL DEPOT +${FUEL.depotRefill}` : `${planet.kind} +${planet.value}`;
     ctx.fillText(label, x, y + planet.radius + 34);
   } else {
@@ -107,18 +163,18 @@ function drawPlanet(ctx, planet, cam, highlight) {
   }
 }
 
-function drawShip(ctx, ship, cam) {
-  const x = ship.x - cam.x;
-  const y = ship.y - cam.y;
+/** The ship's dart silhouette at (x, y) facing `angle`, scaled by `scale`.
+ * `flame` is the flame length in px, or 0 for no flame. */
+function drawShipShape(ctx, x, y, angle, scale, flame) {
   ctx.save();
   ctx.translate(x, y);
-  ctx.rotate(ship.angle);
-  if (ship.thrusting) {
-    const flicker = 14 + Math.random() * 8;
+  ctx.rotate(angle);
+  ctx.scale(scale, scale);
+  if (flame > 0) {
     ctx.fillStyle = 'rgba(255, 170, 60, 0.9)';
     ctx.beginPath();
     ctx.moveTo(-12, -6);
-    ctx.lineTo(-12 - flicker, 0);
+    ctx.lineTo(-12 - flame, 0);
     ctx.lineTo(-12, 6);
     ctx.closePath();
     ctx.fill();
@@ -142,15 +198,40 @@ function drawShip(ctx, ship, cam) {
   ctx.restore();
 }
 
+function drawShip(ctx, ship, cam) {
+  const x = ship.x - cam.x;
+  const y = ship.y - cam.y;
+  // A drift trail: fading dots along the path just flown, so thrust and drift
+  // are visible even in a still frame.
+  if (ship.trail) {
+    for (let i = 0; i < ship.trail.length; i += 1) {
+      const p = ship.trail[i];
+      const a = (1 - i / ship.trail.length) * 0.45;
+      ctx.fillStyle = `rgba(125, 215, 255, ${a.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(p.x - cam.x, p.y - cam.y, 3.5 - (i / ship.trail.length) * 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  const flame = ship.thrusting ? 14 + Math.random() * 8 : 0;
+  drawShipShape(ctx, x, y, ship.angle, 1.35, flame);
+}
+
 function drawScanRing(ctx, ring, cam) {
   if (!ring) return;
   const x = ring.x - cam.x;
   const y = ring.y - cam.y;
-  ctx.globalAlpha = Math.max(0, 1 - ring.age / ring.life);
-  ctx.strokeStyle = COLORS.scan;
-  ctx.lineWidth = 3;
+  const frac = ring.age / ring.life;
+  ctx.globalAlpha = Math.max(0, 1 - frac);
+  // A rare find scans gold; an ordinary one scans blue.
+  ctx.strokeStyle = ring.rare ? COLORS.accent : COLORS.scan;
+  ctx.lineWidth = 4;
   ctx.beginPath();
-  ctx.arc(x, y, 20 + (ring.age / ring.life) * 130, 0, Math.PI * 2);
+  ctx.arc(x, y, 20 + frac * 130, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(x, y, 10 + frac * 90, 0, Math.PI * 2);
   ctx.stroke();
   ctx.globalAlpha = 1;
 }
@@ -183,8 +264,8 @@ function drawHud(ctx, state) {
   ctx.font = '12px sans-serif';
   ctx.fillText('CARGO', 24, 58);
   ctx.fillStyle = COLORS.accent;
-  ctx.font = 'bold 16px sans-serif';
-  ctx.fillText(`${cargo} cr`, 70, 59);
+  ctx.font = 'bold 18px sans-serif';
+  ctx.fillText(`${cargo} cr`, 70, 60);
   ctx.fillStyle = COLORS.dimText;
   ctx.font = '12px sans-serif';
   ctx.fillText(`Scanned ${stats.scanned}  ·  Collected ${stats.collected}  ·  ${Math.round(state.distanceFromHome)} ly from home`, 24, 84);
@@ -250,7 +331,8 @@ function drawTitle(ctx, state) {
   const cam = { x: 0, y: 0 };
   for (const star of state.map.stars) drawStar(ctx, star, cam);
   for (const planet of state.map.planets) drawPlanet(ctx, planet, cam, false);
-  ctx.fillStyle = 'rgba(4, 6, 16, 0.72)';
+  // A lighter veil than before, so the map shows through around the panel.
+  ctx.fillStyle = 'rgba(4, 6, 16, 0.5)';
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
   ctx.fillStyle = COLORS.text;
   ctx.textAlign = 'center';
@@ -260,11 +342,54 @@ function drawTitle(ctx, state) {
   ctx.font = '20px sans-serif';
   ctx.fillText('A space exploration game — scan, collect, and fly further than anyone', 640, 142);
   drawHowTo(ctx);
+  // The hero vignette, top right in the clear corner: a ringed rare world
+  // with the ship flying in on it, flame lit, so the cover shows the ship
+  // on the map as well as the title and the rules.
+  ctx.strokeStyle = 'rgba(232, 240, 255, 0.65)';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.ellipse(1130, 200, 66, 20, -0.35, 0, Math.PI * 2);
+  ctx.stroke();
+  const heroGlow = ctx.createRadialGradient(1118, 188, 2, 1130, 200, 58);
+  heroGlow.addColorStop(0, '#c58cff');
+  heroGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = heroGlow;
+  ctx.beginPath();
+  ctx.arc(1130, 200, 58, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#c58cff';
+  ctx.beginPath();
+  ctx.arc(1130, 200, 34, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+  ctx.beginPath();
+  ctx.arc(1138, 208, 29, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = COLORS.scan;
+  ctx.lineWidth = 3;
+  ctx.globalAlpha = 0.8;
+  ctx.beginPath();
+  ctx.arc(1130, 200, 52, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  drawShipShape(ctx, 1010, 290, -0.6, 1.6, 20);
+  ctx.fillStyle = COLORS.accent;
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Xenocrystals +134', 1130, 252);
 }
 
 function drawEnd(ctx, state) {
-  drawStarfield(ctx);
-  ctx.fillStyle = 'rgba(4, 6, 16, 0.6)';
+  // The charted map behind the panel: frame on the two far systems, so their
+  // stars and planets ring the panel in the margins instead of hiding behind it.
+  const cam = {
+    x: Math.max(0, Math.min(WORLD.width - VIEW.width, 1260)),
+    y: Math.max(0, Math.min(WORLD.height - VIEW.height, 940)),
+  };
+  drawStarfield(ctx, cam);
+  for (const star of state.map.stars) drawStar(ctx, star, cam);
+  for (const planet of state.map.planets) drawPlanet(ctx, planet, cam, false);
+  ctx.fillStyle = 'rgba(4, 6, 16, 0.5)';
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
   panel(ctx, 340, 120, 600, 420);
   ctx.fillStyle = COLORS.text;
@@ -302,7 +427,7 @@ export function render(ctx, state) {
     return;
   }
   const cam = cameraFor(state.ship);
-  drawStarfield(ctx);
+  drawStarfield(ctx, cam);
   for (const star of state.map.stars) drawStar(ctx, star, cam);
   for (const planet of state.map.planets) {
     drawPlanet(ctx, planet, cam, planet === state.nearestUnscanned || planet === state.nearestScanned);
@@ -318,13 +443,14 @@ export function render(ctx, state) {
   drawHud(ctx, state);
   drawLogPanel(ctx, state.log);
   // The scan/collect range labels near the ship, when a planet is in reach.
-  if (state.nearestUnscanned || state.nearestScanned) {
-    const planet = state.nearestUnscanned || state.nearestScanned;
+  // The collectable planet wins: it is the immediate action.
+  const labelPlanet = state.nearestScanned || state.nearestUnscanned;
+  if (labelPlanet) {
     ctx.fillStyle = COLORS.scan;
-    ctx.font = 'bold 13px sans-serif';
+    ctx.font = 'bold 14px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(
-      state.nearestScanned ? `${planet.name} — press E to collect` : `${planet.name} — press SPACE to scan`,
+      state.nearestScanned ? `${labelPlanet.name} — press E to collect` : `${labelPlanet.name} — press SPACE to scan`,
       state.ship.x - cam.x,
       state.ship.y - cam.y - 34,
     );

@@ -82,11 +82,11 @@ function scanNearest() {
   state.ship.fuel = Math.max(0, state.ship.fuel - SCAN.cost);
   planet.scanned = true;
   state.stats.scanned += 1;
-  state.scanRing = { x: planet.x, y: planet.y, age: 0, life: 0.7 };
+  const rare = !planet.isDepot && planet.value >= 120;
+  state.scanRing = { x: planet.x, y: planet.y, age: 0, life: 0.7, rare };
   if (planet.isDepot) {
     addEntry(state.log, `Scan: ${planet.name} is a FUEL DEPOT.`, 'good');
   } else {
-    const rare = planet.value >= 120;
     addEntry(state.log, `Scan: ${planet.name} holds ${planet.kind} (+${planet.value}).`, rare ? 'rare' : 'info');
   }
 }

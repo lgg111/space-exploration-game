@@ -14,6 +14,8 @@ export function makeShip(x, y) {
     thrusting: false,
     thrustX: 0,
     thrustY: 0,
+    // The path just flown, newest first, for the drift trail the renderer draws.
+    trail: [],
   };
 }
 
@@ -43,6 +45,11 @@ export function stepShip(ship, thrust, dt) {
   }
   ship.x += ship.vx * dt;
   ship.y += ship.vy * dt;
+  // Remember the path just flown while moving, for the drift trail.
+  if (speed > 20) {
+    ship.trail.unshift({ x: ship.x, y: ship.y });
+    if (ship.trail.length > 14) ship.trail.length = 14;
+  }
   // The map's edge is a wall: bounce softly back in.
   if (ship.x < 20) { ship.x = 20; ship.vx = Math.abs(ship.vx) * 0.5; }
   if (ship.x > WORLD.width - 20) { ship.x = WORLD.width - 20; ship.vx = -Math.abs(ship.vx) * 0.5; }
